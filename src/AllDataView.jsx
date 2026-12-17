@@ -1,13 +1,10 @@
 import React, { useMemo, useState, useRef } from 'react';
 import * as XLSX from 'xlsx';
-import jsPDF from 'jspdf';
-import autoTable from 'jspdf-autotable';
 import { useReactToPrint } from 'react-to-print';
 import {
   Database,
   FileSpreadsheet,
   FileText,
-  Printer,
   Landmark,
   Package,
   Truck,
@@ -101,10 +98,34 @@ const AllDataView = ({
   const [snapshotTime, setSnapshotTime] = useState(() => new Date());
   const printRef = useRef(null);
 
-  const handlePrint = useReactToPrint({
+  const triggerPrintPDF = useReactToPrint({
     contentRef: printRef,
-    documentTitle: `Mabox_All_Data_${new Date().toISOString().split('T')[0]}`
+    documentTitle: `Mabox_All_Data_${new Date().toISOString().split('T')[0]}`,
+    pageStyle: `
+      @page { size: A4 landscape; margin: 10mm; }
+      @media print {
+        body { -webkit-print-color-adjust: exact; print-color-adjust: exact; font-family: ui-sans-serif, system-ui, sans-serif; }
+        #all-data-pdf-report { display: block !important; }
+        table { width: 100%; border-collapse: collapse; page-break-inside: auto; }
+        thead { display: table-header-group; }
+        tfoot { display: table-footer-group; }
+        tr { break-inside: avoid; page-break-inside: avoid; }
+        .pdf-section { break-inside: avoid-page; margin-bottom: 18px; }
+      }
+    `
   });
+
+  const handleDownloadPDF = () => {
+    const enabledCount = SECTION_DEFS.filter((s) => isSectionEnabled(s.id)).length;
+    if (enabledCount === 0) {
+      alert('Please select at least one section to export.');
+      return;
+    }
+    setSnapshotTime(new Date());
+    setTimeout(() => {
+      triggerPrintPDF();
+    }, 50);
+  };
 
   const isSectionEnabled = (sectionId) => {
     if (!selectedSections[sectionId]) return false;
@@ -811,461 +832,6 @@ const AllDataView = ({
     XLSX.writeFile(wb, `Mabox_All_Data_${dateSlug}.xlsx`);
   };
 
-  // --- Export All Data to Organised Multi-Section PDF ---
-  const handleDownloadPDF = () => {
-    const now = new Date();
-    setSnapshotTime(now);
-    const stamp = formatDateTime(now);
-    const dateSlug = now.toISOString().split('T')[0];
-
-    const doc = new jsPDF({ orientation: 'landscape', unit: 'pt', format: 'a4' });
-    const pageWidth = doc.internal.pageSize.getWidth();
-    let currentY = 40;
-    let sectionsRendered = 0;
-
-    // Top Document Header
-    doc.setFillColor(30, 58, 138); // Deep blue banner
-    doc.rect(32, 24, pageWidth - 64, 54, 'F');
-    doc.setTextColor(255, 255, 255);
-    doc.setFontSize(18);
-    doc.setFont('helvetica', 'bold');
-    doc.text('Mabox.ma — Complete Business Data Export', 46, 48);
-    doc.setFontSize(9.5);
-    doc.setFont('helvetica', 'normal');
-    const filterInfo = `Snapshot at: ${stamp}   |   Scope: ${scope.toUpperCase()}   |   Date Filter: ${
-      dateStart || dateEnd ? `${dateStart || '...'} to ${dateEnd || '...'}` : 'All Time'
-    }`;
-    doc.text(filterInfo, 46, 66);
-    currentY = 96;
-
-    const addSectionHeader = (title, rgb = [37, 99, 235]) => {
-      if (currentY > doc.internal.pageSize.getHeight() - 110) {
-        doc.addPage();
-        currentY = 40;
-      }
-      doc.setFillColor(rgb[0], rgb[1], rgb[2]);
-      doc.rect(32, currentY, 4, 16, 'F');
-      doc.setTextColor(17, 24, 39);
-      doc.setFontSize(12);
-      doc.setFont('helvetica', 'bold');
-      doc.text(title, 42, currentY + 12);
-      currentY += 22;
-      sectionsRendered += 1;
-    };
-
-    const renderTable = ({ head, body, foot, headerColor = [30, 64, 175], columnStyles = {} }) => {
-      autoTable(doc, {
-        startY: currentY,
-        head: [head],
-        body: body.length > 0 ? body : [[{ content: 'No records available', colSpan: head.length, styles: { halign: 'center', textColor: 130 } }]],
-        foot: foot ? [foot] : undefined,
-        margin: { left: 32, right: 32, bottom: 38 },
-        styles: { fontSize: 7.8, cellPadding: 4, overflow: 'linebreak', textColor: [31, 41, 55] },
-        headStyles: { fillColor: headerColor, textColor: 255, fontStyle: 'bold', fontSize: 8 },
-        footStyles: { fillColor: [243, 244, 246], textColor: [17, 24, 39], fontStyle: 'bold', fontSize: 8 },
-        alternateRowStyles: { fillColor: [249, 250, 251] },
-        columnStyles,
-        showHead: 'everyPage',
-        showFoot: 'lastPage'
-      });
-      currentY = (doc.lastAutoTable?.finalY || currentY) + 20;
-    };
-
-    // 1. Summary Snapshot
-    if (isSectionEnabled('summary')) {
-      addSectionHeader('1. Executive Summary (Snapshot at this moment)', [30, 58, 138]);
-      const summaryBody = [
-        ['Combined Treasury & Banks Balance', formatCurrency(summary.combinedBankTotal), `${treasuryRows.length} active accounts`],
-        ...(scope !== 'digital'
-          ? [
-              ['Physical Treasury Balance', formatCurrency(summary.physicalBankTotal), `${treasuryRows.filter((r) => r.mode === 'Physical').length} accounts`],
-              ['Physical Stock Value (Cost)', formatCurrency(summary.physicalStockValue), `${physicalStockRows.length} SKUs (${summary.physicalStockUnits} units)`],
-              ['Physical Supplier Debts Owed', formatCurrency(summary.physicalSupplierDebt), `${physicalSupplierRows.length} suppliers`],
-              ['Physical Completed Sales', formatCurrency(summary.physIncome), `${physicalActiveTransactions.length} active + ${physicalArchivedTransactions.length} archived tx`],
-              ['Physical Pending Collection', formatCurrency(summary.physPendingSales), 'Pending deliveries']
-            ]
-          : []),
-        ...(scope !== 'physical'
-          ? [
-              ['Digital Treasury Balance', formatCurrency(summary.digitalBankTotal), `${treasuryRows.filter((r) => r.mode === 'Digital').length} accounts`],
-              ['Digital Stock Value (Cost)', formatCurrency(summary.digitalStockValue), `${digitalStockRows.length} products (${summary.digitalCreditsTotal} credits)`],
-              ['Digital Supplier Debts Owed', formatCurrency(summary.digitalSupplierDebt), `${digitalSupplierRows.length} panels/suppliers`],
-              ['Digital Revenue', formatCurrency(summary.digIncome), `${digitalTransactionRows.length} digital transactions`],
-              ['Active Digital Subscriptions', String(summary.activeSubsCount), `${subscriptionRows.length} total subscriptions`]
-            ]
-          : [])
-      ];
-      renderTable({
-        head: ['Metric', 'Value (MAD / Count)', 'Details'],
-        body: summaryBody,
-        headerColor: [30, 58, 138],
-        columnStyles: { 1: { halign: 'right', fontStyle: 'bold' } }
-      });
-    }
-
-    // 2. Treasury & Banks
-    if (isSectionEnabled('treasury')) {
-      addSectionHeader('2. Treasury & Bank Accounts (Balances at this moment)', [5, 150, 105]);
-      renderTable({
-        head: ['Account Name', 'Mode', 'Type', 'Initial Balance', 'Total Inflows', 'Total Outflows', 'Current Balance'],
-        body: treasuryRows.map((r) => [
-          safeText(r.name),
-          r.mode,
-          r.type.toUpperCase(),
-          formatCurrency(r.initialBalance),
-          formatCurrency(r.inflows),
-          formatCurrency(r.outflows),
-          formatCurrency(r.currentBalance)
-        ]),
-        foot:
-          treasuryRows.length > 0
-            ? [
-                'TOTAL TREASURY',
-                scope.toUpperCase(),
-                `${treasuryRows.length} accs`,
-                formatCurrency(treasuryRows.reduce((s, r) => s + r.initialBalance, 0)),
-                formatCurrency(treasuryRows.reduce((s, r) => s + r.inflows, 0)),
-                formatCurrency(treasuryRows.reduce((s, r) => s + r.outflows, 0)),
-                formatCurrency(treasuryRows.reduce((s, r) => s + r.currentBalance, 0))
-              ]
-            : null,
-        headerColor: [5, 150, 105],
-        columnStyles: {
-          3: { halign: 'right' },
-          4: { halign: 'right' },
-          5: { halign: 'right' },
-          6: { halign: 'right', fontStyle: 'bold' }
-        }
-      });
-    }
-
-    // 3. Physical Stock
-    if (isSectionEnabled('physical_stock')) {
-      addSectionHeader('3. Physical Stock / Inventory', [37, 99, 235]);
-      renderTable({
-        head: ['Item', 'Category', 'Supplier', 'Qty', 'Status', 'Buy Price', 'Sell Price', 'Stock Value', 'Exp. Profit'],
-        body: physicalStockRows.map((r) => [
-          safeText(r.name),
-          safeText(r.category),
-          safeText(r.supplier),
-          String(r.quantity),
-          r.status,
-          formatCurrency(r.buyPrice),
-          formatCurrency(r.sellPrice),
-          formatCurrency(r.stockValue),
-          formatCurrency(r.expectedProfit)
-        ]),
-        foot:
-          physicalStockRows.length > 0
-            ? [
-                'TOTAL STOCK',
-                '',
-                `${physicalStockRows.length} SKUs`,
-                String(physicalStockRows.reduce((s, r) => s + r.quantity, 0)),
-                '',
-                '',
-                '',
-                formatCurrency(physicalStockRows.reduce((s, r) => s + r.stockValue, 0)),
-                formatCurrency(physicalStockRows.reduce((s, r) => s + r.expectedProfit, 0))
-              ]
-            : null,
-        headerColor: [37, 99, 235],
-        columnStyles: {
-          3: { halign: 'right' },
-          5: { halign: 'right' },
-          6: { halign: 'right' },
-          7: { halign: 'right', fontStyle: 'bold' },
-          8: { halign: 'right' }
-        }
-      });
-    }
-
-    // 4. Physical Suppliers
-    if (isSectionEnabled('physical_suppliers')) {
-      addSectionHeader('4. Physical Suppliers & Balances Owed', [217, 119, 6]);
-      renderTable({
-        head: ['Supplier', 'Contact', 'Hist. Purchases', 'Total Purchases', 'Total Paid', 'Balance Owed', 'Products'],
-        body: physicalSupplierRows.map((r) => [
-          safeText(r.name),
-          safeText(r.contact),
-          formatCurrency(r.histPurchases),
-          formatCurrency(r.totalPurchases),
-          formatCurrency(r.totalPaid),
-          formatCurrency(r.balance),
-          safeText(r.products)
-        ]),
-        foot:
-          physicalSupplierRows.length > 0
-            ? [
-                'TOTAL SUPPLIERS',
-                `${physicalSupplierRows.length}`,
-                formatCurrency(physicalSupplierRows.reduce((s, r) => s + r.histPurchases, 0)),
-                formatCurrency(physicalSupplierRows.reduce((s, r) => s + r.totalPurchases, 0)),
-                formatCurrency(physicalSupplierRows.reduce((s, r) => s + r.totalPaid, 0)),
-                formatCurrency(physicalSupplierRows.reduce((s, r) => s + r.balance, 0)),
-                ''
-              ]
-            : null,
-        headerColor: [217, 119, 6],
-        columnStyles: {
-          2: { halign: 'right' },
-          3: { halign: 'right' },
-          4: { halign: 'right' },
-          5: { halign: 'right', fontStyle: 'bold' }
-        }
-      });
-    }
-
-    // 5. Physical Transactions (Active)
-    if (isSectionEnabled('physical_transactions')) {
-      addSectionHeader(`5. Physical Transactions — Active (${physicalActiveTransactions.length})`, [30, 64, 175]);
-      renderTable({
-        head: ['Date', 'Type', 'Status', 'Client / Party', 'Item', 'Qty', 'Amount', 'Deliv+Pkg', 'Bank Account', 'Notes'],
-        body: physicalActiveTransactions.map((r) => [
-          r.date,
-          r.type,
-          r.status,
-          safeText(r.party),
-          safeText(r.itemName),
-          String(r.quantity || '-'),
-          formatCurrency(r.amount),
-          formatCurrency(r.deliveryCost + r.packagingCost),
-          safeText(r.bankAccount),
-          safeText(r.notes).slice(0, 60)
-        ]),
-        foot:
-          physicalActiveTransactions.length > 0
-            ? [
-                'TOTAL',
-                '',
-                `${physicalActiveTransactions.length} tx`,
-                '',
-                '',
-                '',
-                formatCurrency(physicalActiveTransactions.reduce((s, r) => s + r.amount, 0)),
-                formatCurrency(physicalActiveTransactions.reduce((s, r) => s + r.deliveryCost + r.packagingCost, 0)),
-                '',
-                ''
-              ]
-            : null,
-        headerColor: [30, 64, 175],
-        columnStyles: {
-          5: { halign: 'right' },
-          6: { halign: 'right', fontStyle: 'bold' },
-          7: { halign: 'right' }
-        }
-      });
-    }
-
-    // 6. Archived Physical Transactions
-    if (isSectionEnabled('archived_transactions')) {
-      addSectionHeader(`6. Archived Physical Transactions (${physicalArchivedTransactions.length})`, [75, 85, 99]);
-      renderTable({
-        head: ['Date', 'Type', 'Status', 'Client / Party', 'Item', 'Qty', 'Amount', 'Bank Account', 'Notes'],
-        body: physicalArchivedTransactions.map((r) => [
-          r.date,
-          r.type,
-          r.status,
-          safeText(r.party),
-          safeText(r.itemName),
-          String(r.quantity || '-'),
-          formatCurrency(r.amount),
-          safeText(r.bankAccount),
-          safeText(r.notes).slice(0, 60)
-        ]),
-        headerColor: [75, 85, 99],
-        columnStyles: {
-          5: { halign: 'right' },
-          6: { halign: 'right', fontStyle: 'bold' }
-        }
-      });
-    }
-
-    // 7. Digital Stock
-    if (isSectionEnabled('digital_stock')) {
-      addSectionHeader(`7. Digital Stock / Products (${digitalStockRows.length})`, [124, 58, 237]);
-      renderTable({
-        head: ['Product', 'Category', 'Credits / Qty', 'Buy Price', 'Sell Price', 'Stock Value', 'Credit Rules'],
-        body: digitalStockRows.map((r) => [
-          safeText(r.name),
-          safeText(r.category),
-          String(r.quantity),
-          formatCurrency(r.buyPrice),
-          formatCurrency(r.sellPrice),
-          formatCurrency(r.stockValue),
-          safeText(r.creditRules)
-        ]),
-        foot:
-          digitalStockRows.length > 0
-            ? [
-                'TOTAL DIGITAL STOCK',
-                '',
-                String(digitalStockRows.reduce((s, r) => s + r.quantity, 0)),
-                '',
-                '',
-                formatCurrency(digitalStockRows.reduce((s, r) => s + r.stockValue, 0)),
-                ''
-              ]
-            : null,
-        headerColor: [124, 58, 237],
-        columnStyles: {
-          2: { halign: 'right' },
-          3: { halign: 'right' },
-          4: { halign: 'right' },
-          5: { halign: 'right', fontStyle: 'bold' }
-        }
-      });
-    }
-
-    // 8. Digital Suppliers
-    if (isSectionEnabled('digital_suppliers')) {
-      addSectionHeader(`8. Digital Suppliers / Panels (${digitalSupplierRows.length})`, [147, 51, 234]);
-      renderTable({
-        head: ['Supplier / Panel', 'Contact', 'Phone', 'Email', 'Total Purchases', 'Total Paid', 'Balance Owed'],
-        body: digitalSupplierRows.map((r) => [
-          safeText(r.name),
-          safeText(r.contact),
-          safeText(r.phone),
-          safeText(r.email),
-          formatCurrency(r.totalPurchases),
-          formatCurrency(r.totalPaid),
-          formatCurrency(r.balance)
-        ]),
-        foot:
-          digitalSupplierRows.length > 0
-            ? [
-                'TOTAL DIGITAL SUPPLIERS',
-                `${digitalSupplierRows.length}`,
-                '',
-                '',
-                formatCurrency(digitalSupplierRows.reduce((s, r) => s + r.totalPurchases, 0)),
-                formatCurrency(digitalSupplierRows.reduce((s, r) => s + r.totalPaid, 0)),
-                formatCurrency(digitalSupplierRows.reduce((s, r) => s + r.balance, 0))
-              ]
-            : null,
-        headerColor: [147, 51, 234],
-        columnStyles: {
-          4: { halign: 'right' },
-          5: { halign: 'right' },
-          6: { halign: 'right', fontStyle: 'bold' }
-        }
-      });
-    }
-
-    // 9. Digital Subscriptions
-    if (isSectionEnabled('digital_subscriptions')) {
-      addSectionHeader(`9. Digital Subscriptions (${subscriptionRows.length})`, [109, 40, 217]);
-      renderTable({
-        head: ['Customer', 'Phone', 'Product', 'Months', 'Start Date', 'End Date', 'Amount Paid', 'Status'],
-        body: subscriptionRows.map((r) => [
-          safeText(r.customerName),
-          safeText(r.customerPhone),
-          safeText(r.productName),
-          String(r.durationMonths),
-          r.startDate,
-          r.endDate,
-          formatCurrency(r.amountPaid),
-          r.status
-        ]),
-        foot:
-          subscriptionRows.length > 0
-            ? [
-                'TOTAL SUBSCRIPTIONS',
-                `${subscriptionRows.length}`,
-                '',
-                '',
-                '',
-                '',
-                formatCurrency(subscriptionRows.reduce((s, r) => s + r.amountPaid, 0)),
-                ''
-              ]
-            : null,
-        headerColor: [109, 40, 217],
-        columnStyles: {
-          3: { halign: 'right' },
-          6: { halign: 'right', fontStyle: 'bold' }
-        }
-      });
-    }
-
-    // 10. Digital Transactions
-    if (isSectionEnabled('digital_transactions')) {
-      addSectionHeader(`10. Digital Transactions (${digitalTransactionRows.length})`, [88, 28, 135]);
-      renderTable({
-        head: ['Date', 'Type', 'Status', 'Item / Description', 'Qty', 'Amount', 'Bank Account', 'Supplier', 'Notes'],
-        body: digitalTransactionRows.map((r) => [
-          r.date,
-          r.type,
-          r.status,
-          safeText(r.itemName),
-          String(r.quantity),
-          formatCurrency(r.amount),
-          safeText(r.bankAccount),
-          safeText(r.supplier),
-          safeText(r.notes).slice(0, 50)
-        ]),
-        foot:
-          digitalTransactionRows.length > 0
-            ? [
-                'TOTAL',
-                '',
-                `${digitalTransactionRows.length} tx`,
-                '',
-                '',
-                formatCurrency(digitalTransactionRows.reduce((s, r) => s + r.amount, 0)),
-                '',
-                '',
-                ''
-              ]
-            : null,
-        headerColor: [88, 28, 135],
-        columnStyles: {
-          4: { halign: 'right' },
-          5: { halign: 'right', fontStyle: 'bold' }
-        }
-      });
-    }
-
-    // 11. Delivery & Packaging Config
-    if (isSectionEnabled('configs')) {
-      const cfgRows = [];
-      deliveryConfig.forEach((c) => {
-        if (c.rates && c.rates.length > 0) {
-          c.rates.forEach((r) => cfgRows.push(['Delivery Rate', c.name, r.city, formatCurrency(r.cost)]));
-        } else {
-          cfgRows.push(['Delivery Company', c.name, '-', formatCurrency(0)]);
-        }
-      });
-      packagingConfig.forEach((p) => cfgRows.push(['Packaging', p.name, '-', formatCurrency(p.cost)]));
-
-      addSectionHeader(`11. Delivery & Packaging Configuration (${cfgRows.length})`, [55, 65, 81]);
-      renderTable({
-        head: ['Category', 'Company / Option', 'City', 'Cost'],
-        body: cfgRows,
-        headerColor: [55, 65, 81],
-        columnStyles: { 3: { halign: 'right', fontStyle: 'bold' } }
-      });
-    }
-
-    if (sectionsRendered === 0) {
-      alert('Please select at least one section to export.');
-      return;
-    }
-
-    // Add page numbers & footer on every page
-    const totalPages = doc.internal.getNumberOfPages();
-    for (let i = 1; i <= totalPages; i++) {
-      doc.setPage(i);
-      const pageHeight = doc.internal.pageSize.getHeight();
-      doc.setFontSize(8);
-      doc.setTextColor(120);
-      doc.text(`Mabox.ma — All Data Export | Snapshot: ${stamp}`, 32, pageHeight - 16);
-      doc.text(`Page ${i} / ${totalPages}`, pageWidth - 32, pageHeight - 16, { align: 'right' });
-    }
-
-    doc.save(`Mabox_All_Data_${dateSlug}.pdf`);
-  };
-
   // --- Preview Tabs Config ---
   const previewTabs = [
     { id: 'treasury', label: `Treasury & Banks (${treasuryRows.length})`, icon: Landmark, visible: isSectionEnabled('treasury') },
@@ -1323,15 +889,7 @@ const AllDataView = ({
             className="flex-1 sm:flex-initial flex items-center justify-center gap-2 px-5 py-2.5 bg-rose-600 hover:bg-rose-700 text-white font-semibold rounded-lg shadow-sm transition-colors"
           >
             <FileText size={18} />
-            <span>Download PDF</span>
-          </button>
-          <button
-            onClick={handlePrint}
-            className="flex items-center justify-center gap-2 px-4 py-2.5 bg-gray-800 hover:bg-gray-900 text-white font-medium rounded-lg shadow-sm transition-colors"
-            title="Print / Browser Save as PDF"
-          >
-            <Printer size={18} />
-            <span className="hidden sm:inline">Print</span>
+            <span>Download / Save PDF</span>
           </button>
         </div>
       </div>
@@ -1439,15 +997,8 @@ const AllDataView = ({
         )}
       </div>
 
-      {/* Printable & Live Snapshot Summary */}
-      <div ref={printRef} className="space-y-6">
-        {/* Print-only Header */}
-        <div className="hidden print:block border-b-2 border-indigo-700 pb-4 mb-4">
-          <h1 className="text-2xl font-bold text-indigo-800">Mabox.ma — Complete Data Snapshot</h1>
-          <p className="text-sm text-gray-600">
-            Generated at: {formatDateTime(snapshotTime)} | Scope: {scope.toUpperCase()}
-          </p>
-        </div>
+      {/* Live Snapshot Summary */}
+      <div className="space-y-6 print:hidden">
 
         {/* Live Snapshot KPI Cards */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -1893,6 +1444,478 @@ const AllDataView = ({
             )}
           </div>
         </div>
+      </div>
+
+      {/* Hidden Organised Multi-Section Report for PDF / Print Export */}
+      <div id="all-data-pdf-report" ref={printRef} className="hidden print:block text-gray-900 text-[11px] space-y-5">
+        <div className="bg-blue-900 text-white p-4 rounded-lg">
+          <h1 className="text-xl font-bold">Mabox.ma — Complete Business Data Export</h1>
+          <p className="text-xs mt-1 opacity-90">
+            Snapshot at this moment: {formatDateTime(snapshotTime)} | Scope: {scope.toUpperCase()} | Period:{' '}
+            {dateStart || dateEnd ? `${dateStart || '...'} to ${dateEnd || '...'}` : 'All Time'}
+          </p>
+        </div>
+
+        {isSectionEnabled('summary') && (
+          <div className="pdf-section">
+            <h2 className="text-sm font-bold text-blue-900 border-l-4 border-blue-700 pl-2 mb-2">
+              1. Executive Summary (Snapshot at this moment)
+            </h2>
+            <table className="w-full border border-gray-300 text-left">
+              <thead className="bg-blue-900 text-white">
+                <tr>
+                  <th className="p-1.5 border border-gray-300">Metric</th>
+                  <th className="p-1.5 border border-gray-300 text-right">Value</th>
+                  <th className="p-1.5 border border-gray-300">Details</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td className="p-1.5 border border-gray-200 font-medium">Combined Treasury & Banks Balance</td>
+                  <td className="p-1.5 border border-gray-200 text-right font-bold">{formatCurrency(summary.combinedBankTotal)}</td>
+                  <td className="p-1.5 border border-gray-200">{treasuryRows.length} active accounts</td>
+                </tr>
+                {scope !== 'digital' && (
+                  <>
+                    <tr className="bg-gray-50">
+                      <td className="p-1.5 border border-gray-200">Physical Treasury Balance</td>
+                      <td className="p-1.5 border border-gray-200 text-right font-semibold">{formatCurrency(summary.physicalBankTotal)}</td>
+                      <td className="p-1.5 border border-gray-200">{treasuryRows.filter((r) => r.mode === 'Physical').length} accounts</td>
+                    </tr>
+                    <tr>
+                      <td className="p-1.5 border border-gray-200">Physical Stock Value (Cost)</td>
+                      <td className="p-1.5 border border-gray-200 text-right font-semibold">{formatCurrency(summary.physicalStockValue)}</td>
+                      <td className="p-1.5 border border-gray-200">{physicalStockRows.length} SKUs ({summary.physicalStockUnits} units)</td>
+                    </tr>
+                    <tr className="bg-gray-50">
+                      <td className="p-1.5 border border-gray-200">Physical Supplier Debts Owed</td>
+                      <td className="p-1.5 border border-gray-200 text-right font-semibold">{formatCurrency(summary.physicalSupplierDebt)}</td>
+                      <td className="p-1.5 border border-gray-200">{physicalSupplierRows.length} suppliers</td>
+                    </tr>
+                    <tr>
+                      <td className="p-1.5 border border-gray-200">Physical Completed Sales</td>
+                      <td className="p-1.5 border border-gray-200 text-right font-semibold">{formatCurrency(summary.physIncome)}</td>
+                      <td className="p-1.5 border border-gray-200">{physicalActiveTransactions.length} active + {physicalArchivedTransactions.length} archived tx</td>
+                    </tr>
+                  </>
+                )}
+                {scope !== 'physical' && (
+                  <>
+                    <tr className="bg-gray-50">
+                      <td className="p-1.5 border border-gray-200">Digital Treasury Balance</td>
+                      <td className="p-1.5 border border-gray-200 text-right font-semibold">{formatCurrency(summary.digitalBankTotal)}</td>
+                      <td className="p-1.5 border border-gray-200">{treasuryRows.filter((r) => r.mode === 'Digital').length} accounts</td>
+                    </tr>
+                    <tr>
+                      <td className="p-1.5 border border-gray-200">Digital Stock Value (Cost)</td>
+                      <td className="p-1.5 border border-gray-200 text-right font-semibold">{formatCurrency(summary.digitalStockValue)}</td>
+                      <td className="p-1.5 border border-gray-200">{digitalStockRows.length} products ({summary.digitalCreditsTotal} credits)</td>
+                    </tr>
+                    <tr className="bg-gray-50">
+                      <td className="p-1.5 border border-gray-200">Digital Supplier Debts Owed</td>
+                      <td className="p-1.5 border border-gray-200 text-right font-semibold">{formatCurrency(summary.digitalSupplierDebt)}</td>
+                      <td className="p-1.5 border border-gray-200">{digitalSupplierRows.length} panels/suppliers</td>
+                    </tr>
+                    <tr>
+                      <td className="p-1.5 border border-gray-200">Digital Revenue & Active Subscriptions</td>
+                      <td className="p-1.5 border border-gray-200 text-right font-semibold">{formatCurrency(summary.digIncome)}</td>
+                      <td className="p-1.5 border border-gray-200">{summary.activeSubsCount} active / {subscriptionRows.length} total subs</td>
+                    </tr>
+                  </>
+                )}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        {isSectionEnabled('treasury') && (
+          <div className="pdf-section">
+            <h2 className="text-sm font-bold text-emerald-800 border-l-4 border-emerald-600 pl-2 mb-2">
+              2. Treasury & Bank Accounts (Balances at this moment)
+            </h2>
+            <table className="w-full border border-gray-300 text-left">
+              <thead className="bg-emerald-700 text-white">
+                <tr>
+                  <th className="p-1.5 border border-gray-300">Account Name</th>
+                  <th className="p-1.5 border border-gray-300">Mode</th>
+                  <th className="p-1.5 border border-gray-300">Type</th>
+                  <th className="p-1.5 border border-gray-300 text-right">Initial</th>
+                  <th className="p-1.5 border border-gray-300 text-right">Inflows</th>
+                  <th className="p-1.5 border border-gray-300 text-right">Outflows</th>
+                  <th className="p-1.5 border border-gray-300 text-right">Current Balance</th>
+                </tr>
+              </thead>
+              <tbody>
+                {treasuryRows.map((r, idx) => (
+                  <tr key={r.id} className={idx % 2 ? 'bg-gray-50' : ''}>
+                    <td className="p-1.5 border border-gray-200 font-medium">{r.name}</td>
+                    <td className="p-1.5 border border-gray-200">{r.mode}</td>
+                    <td className="p-1.5 border border-gray-200 uppercase">{r.type}</td>
+                    <td className="p-1.5 border border-gray-200 text-right">{formatCurrency(r.initialBalance)}</td>
+                    <td className="p-1.5 border border-gray-200 text-right">{formatCurrency(r.inflows)}</td>
+                    <td className="p-1.5 border border-gray-200 text-right">{formatCurrency(r.outflows)}</td>
+                    <td className="p-1.5 border border-gray-200 text-right font-bold">{formatCurrency(r.currentBalance)}</td>
+                  </tr>
+                ))}
+              </tbody>
+              {treasuryRows.length > 0 && (
+                <tfoot className="bg-gray-100 font-bold">
+                  <tr>
+                    <td colSpan="3" className="p-1.5 border border-gray-300">TOTAL TREASURY</td>
+                    <td className="p-1.5 border border-gray-300 text-right">{formatCurrency(treasuryRows.reduce((s, r) => s + r.initialBalance, 0))}</td>
+                    <td className="p-1.5 border border-gray-300 text-right">{formatCurrency(treasuryRows.reduce((s, r) => s + r.inflows, 0))}</td>
+                    <td className="p-1.5 border border-gray-300 text-right">{formatCurrency(treasuryRows.reduce((s, r) => s + r.outflows, 0))}</td>
+                    <td className="p-1.5 border border-gray-300 text-right">{formatCurrency(summary.combinedBankTotal)}</td>
+                  </tr>
+                </tfoot>
+              )}
+            </table>
+          </div>
+        )}
+
+        {isSectionEnabled('physical_stock') && (
+          <div className="pdf-section">
+            <h2 className="text-sm font-bold text-blue-800 border-l-4 border-blue-600 pl-2 mb-2">
+              3. Physical Stock / Inventory ({physicalStockRows.length})
+            </h2>
+            <table className="w-full border border-gray-300 text-left">
+              <thead className="bg-blue-700 text-white">
+                <tr>
+                  <th className="p-1.5 border border-gray-300">Item</th>
+                  <th className="p-1.5 border border-gray-300">Category</th>
+                  <th className="p-1.5 border border-gray-300">Supplier</th>
+                  <th className="p-1.5 border border-gray-300 text-right">Qty</th>
+                  <th className="p-1.5 border border-gray-300">Status</th>
+                  <th className="p-1.5 border border-gray-300 text-right">Buy Price</th>
+                  <th className="p-1.5 border border-gray-300 text-right">Sell Price</th>
+                  <th className="p-1.5 border border-gray-300 text-right">Stock Value</th>
+                </tr>
+              </thead>
+              <tbody>
+                {physicalStockRows.map((r, idx) => (
+                  <tr key={r.id} className={idx % 2 ? 'bg-gray-50' : ''}>
+                    <td className="p-1.5 border border-gray-200 font-medium">{r.name}</td>
+                    <td className="p-1.5 border border-gray-200">{r.category}</td>
+                    <td className="p-1.5 border border-gray-200">{r.supplier}</td>
+                    <td className="p-1.5 border border-gray-200 text-right">{r.quantity}</td>
+                    <td className="p-1.5 border border-gray-200">{r.status}</td>
+                    <td className="p-1.5 border border-gray-200 text-right">{formatCurrency(r.buyPrice)}</td>
+                    <td className="p-1.5 border border-gray-200 text-right">{formatCurrency(r.sellPrice)}</td>
+                    <td className="p-1.5 border border-gray-200 text-right font-bold">{formatCurrency(r.stockValue)}</td>
+                  </tr>
+                ))}
+              </tbody>
+              {physicalStockRows.length > 0 && (
+                <tfoot className="bg-gray-100 font-bold">
+                  <tr>
+                    <td colSpan="3" className="p-1.5 border border-gray-300">TOTAL STOCK</td>
+                    <td className="p-1.5 border border-gray-300 text-right">{summary.physicalStockUnits}</td>
+                    <td colSpan="3" className="p-1.5 border border-gray-300" />
+                    <td className="p-1.5 border border-gray-300 text-right">{formatCurrency(summary.physicalStockValue)}</td>
+                  </tr>
+                </tfoot>
+              )}
+            </table>
+          </div>
+        )}
+
+        {isSectionEnabled('physical_suppliers') && (
+          <div className="pdf-section">
+            <h2 className="text-sm font-bold text-amber-800 border-l-4 border-amber-600 pl-2 mb-2">
+              4. Physical Suppliers & Balances Owed ({physicalSupplierRows.length})
+            </h2>
+            <table className="w-full border border-gray-300 text-left">
+              <thead className="bg-amber-700 text-white">
+                <tr>
+                  <th className="p-1.5 border border-gray-300">Supplier</th>
+                  <th className="p-1.5 border border-gray-300">Contact</th>
+                  <th className="p-1.5 border border-gray-300 text-right">Total Purchases</th>
+                  <th className="p-1.5 border border-gray-300 text-right">Total Paid</th>
+                  <th className="p-1.5 border border-gray-300 text-right">Balance Owed</th>
+                  <th className="p-1.5 border border-gray-300">Products</th>
+                </tr>
+              </thead>
+              <tbody>
+                {physicalSupplierRows.map((r, idx) => (
+                  <tr key={r.id} className={idx % 2 ? 'bg-gray-50' : ''}>
+                    <td className="p-1.5 border border-gray-200 font-medium">{r.name}</td>
+                    <td className="p-1.5 border border-gray-200">{r.contact}</td>
+                    <td className="p-1.5 border border-gray-200 text-right">{formatCurrency(r.totalPurchases)}</td>
+                    <td className="p-1.5 border border-gray-200 text-right">{formatCurrency(r.totalPaid)}</td>
+                    <td className="p-1.5 border border-gray-200 text-right font-bold">{formatCurrency(r.balance)}</td>
+                    <td className="p-1.5 border border-gray-200">{r.products}</td>
+                  </tr>
+                ))}
+              </tbody>
+              {physicalSupplierRows.length > 0 && (
+                <tfoot className="bg-gray-100 font-bold">
+                  <tr>
+                    <td colSpan="2" className="p-1.5 border border-gray-300">TOTAL SUPPLIERS</td>
+                    <td className="p-1.5 border border-gray-300 text-right">{formatCurrency(physicalSupplierRows.reduce((s, r) => s + r.totalPurchases, 0))}</td>
+                    <td className="p-1.5 border border-gray-300 text-right">{formatCurrency(physicalSupplierRows.reduce((s, r) => s + r.totalPaid, 0))}</td>
+                    <td className="p-1.5 border border-gray-300 text-right">{formatCurrency(physicalSupplierRows.reduce((s, r) => s + r.balance, 0))}</td>
+                    <td className="p-1.5 border border-gray-300" />
+                  </tr>
+                </tfoot>
+              )}
+            </table>
+          </div>
+        )}
+
+        {isSectionEnabled('physical_transactions') && (
+          <div className="pdf-section">
+            <h2 className="text-sm font-bold text-blue-900 border-l-4 border-blue-800 pl-2 mb-2">
+              5. Physical Transactions — Active ({physicalActiveTransactions.length})
+            </h2>
+            <table className="w-full border border-gray-300 text-left">
+              <thead className="bg-blue-900 text-white">
+                <tr>
+                  <th className="p-1.5 border border-gray-300">Date</th>
+                  <th className="p-1.5 border border-gray-300">Type</th>
+                  <th className="p-1.5 border border-gray-300">Status</th>
+                  <th className="p-1.5 border border-gray-300">Party</th>
+                  <th className="p-1.5 border border-gray-300">Item</th>
+                  <th className="p-1.5 border border-gray-300 text-right">Qty</th>
+                  <th className="p-1.5 border border-gray-300 text-right">Amount</th>
+                  <th className="p-1.5 border border-gray-300">Bank Account</th>
+                  <th className="p-1.5 border border-gray-300">Notes</th>
+                </tr>
+              </thead>
+              <tbody>
+                {physicalActiveTransactions.map((r, idx) => (
+                  <tr key={r.id} className={idx % 2 ? 'bg-gray-50' : ''}>
+                    <td className="p-1.5 border border-gray-200 whitespace-nowrap">{r.date}</td>
+                    <td className="p-1.5 border border-gray-200">{r.type}</td>
+                    <td className="p-1.5 border border-gray-200">{r.status}</td>
+                    <td className="p-1.5 border border-gray-200">{r.party}</td>
+                    <td className="p-1.5 border border-gray-200">{r.itemName}</td>
+                    <td className="p-1.5 border border-gray-200 text-right">{r.quantity || '-'}</td>
+                    <td className="p-1.5 border border-gray-200 text-right font-bold">{formatCurrency(r.amount)}</td>
+                    <td className="p-1.5 border border-gray-200">{r.bankAccount}</td>
+                    <td className="p-1.5 border border-gray-200">{safeText(r.notes).slice(0, 60)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        {isSectionEnabled('archived_transactions') && (
+          <div className="pdf-section">
+            <h2 className="text-sm font-bold text-gray-700 border-l-4 border-gray-600 pl-2 mb-2">
+              6. Archived Physical Transactions ({physicalArchivedTransactions.length})
+            </h2>
+            <table className="w-full border border-gray-300 text-left">
+              <thead className="bg-gray-700 text-white">
+                <tr>
+                  <th className="p-1.5 border border-gray-300">Date</th>
+                  <th className="p-1.5 border border-gray-300">Type</th>
+                  <th className="p-1.5 border border-gray-300">Status</th>
+                  <th className="p-1.5 border border-gray-300">Party</th>
+                  <th className="p-1.5 border border-gray-300">Item</th>
+                  <th className="p-1.5 border border-gray-300 text-right">Qty</th>
+                  <th className="p-1.5 border border-gray-300 text-right">Amount</th>
+                  <th className="p-1.5 border border-gray-300">Bank Account</th>
+                </tr>
+              </thead>
+              <tbody>
+                {physicalArchivedTransactions.map((r, idx) => (
+                  <tr key={r.id} className={idx % 2 ? 'bg-gray-50' : ''}>
+                    <td className="p-1.5 border border-gray-200 whitespace-nowrap">{r.date}</td>
+                    <td className="p-1.5 border border-gray-200">{r.type}</td>
+                    <td className="p-1.5 border border-gray-200">{r.status}</td>
+                    <td className="p-1.5 border border-gray-200">{r.party}</td>
+                    <td className="p-1.5 border border-gray-200">{r.itemName}</td>
+                    <td className="p-1.5 border border-gray-200 text-right">{r.quantity || '-'}</td>
+                    <td className="p-1.5 border border-gray-200 text-right font-bold">{formatCurrency(r.amount)}</td>
+                    <td className="p-1.5 border border-gray-200">{r.bankAccount}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        {isSectionEnabled('digital_stock') && (
+          <div className="pdf-section">
+            <h2 className="text-sm font-bold text-purple-800 border-l-4 border-purple-600 pl-2 mb-2">
+              7. Digital Stock / Products ({digitalStockRows.length})
+            </h2>
+            <table className="w-full border border-gray-300 text-left">
+              <thead className="bg-purple-700 text-white">
+                <tr>
+                  <th className="p-1.5 border border-gray-300">Product</th>
+                  <th className="p-1.5 border border-gray-300">Category</th>
+                  <th className="p-1.5 border border-gray-300 text-right">Credits / Qty</th>
+                  <th className="p-1.5 border border-gray-300 text-right">Buy Price</th>
+                  <th className="p-1.5 border border-gray-300 text-right">Sell Price</th>
+                  <th className="p-1.5 border border-gray-300 text-right">Stock Value</th>
+                </tr>
+              </thead>
+              <tbody>
+                {digitalStockRows.map((r, idx) => (
+                  <tr key={r.id} className={idx % 2 ? 'bg-gray-50' : ''}>
+                    <td className="p-1.5 border border-gray-200 font-medium">{r.name}</td>
+                    <td className="p-1.5 border border-gray-200">{r.category}</td>
+                    <td className="p-1.5 border border-gray-200 text-right">{r.quantity}</td>
+                    <td className="p-1.5 border border-gray-200 text-right">{formatCurrency(r.buyPrice)}</td>
+                    <td className="p-1.5 border border-gray-200 text-right">{formatCurrency(r.sellPrice)}</td>
+                    <td className="p-1.5 border border-gray-200 text-right font-bold">{formatCurrency(r.stockValue)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        {isSectionEnabled('digital_suppliers') && (
+          <div className="pdf-section">
+            <h2 className="text-sm font-bold text-purple-900 border-l-4 border-purple-700 pl-2 mb-2">
+              8. Digital Suppliers / Panels ({digitalSupplierRows.length})
+            </h2>
+            <table className="w-full border border-gray-300 text-left">
+              <thead className="bg-purple-800 text-white">
+                <tr>
+                  <th className="p-1.5 border border-gray-300">Supplier / Panel</th>
+                  <th className="p-1.5 border border-gray-300">Contact</th>
+                  <th className="p-1.5 border border-gray-300">Phone</th>
+                  <th className="p-1.5 border border-gray-300 text-right">Total Purchases</th>
+                  <th className="p-1.5 border border-gray-300 text-right">Total Paid</th>
+                  <th className="p-1.5 border border-gray-300 text-right">Balance Owed</th>
+                </tr>
+              </thead>
+              <tbody>
+                {digitalSupplierRows.map((r, idx) => (
+                  <tr key={r.id} className={idx % 2 ? 'bg-gray-50' : ''}>
+                    <td className="p-1.5 border border-gray-200 font-medium">{r.name}</td>
+                    <td className="p-1.5 border border-gray-200">{r.contact}</td>
+                    <td className="p-1.5 border border-gray-200">{r.phone}</td>
+                    <td className="p-1.5 border border-gray-200 text-right">{formatCurrency(r.totalPurchases)}</td>
+                    <td className="p-1.5 border border-gray-200 text-right">{formatCurrency(r.totalPaid)}</td>
+                    <td className="p-1.5 border border-gray-200 text-right font-bold">{formatCurrency(r.balance)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        {isSectionEnabled('digital_subscriptions') && (
+          <div className="pdf-section">
+            <h2 className="text-sm font-bold text-indigo-800 border-l-4 border-indigo-600 pl-2 mb-2">
+              9. Digital Subscriptions ({subscriptionRows.length})
+            </h2>
+            <table className="w-full border border-gray-300 text-left">
+              <thead className="bg-indigo-700 text-white">
+                <tr>
+                  <th className="p-1.5 border border-gray-300">Customer</th>
+                  <th className="p-1.5 border border-gray-300">Phone</th>
+                  <th className="p-1.5 border border-gray-300">Product</th>
+                  <th className="p-1.5 border border-gray-300 text-right">Months</th>
+                  <th className="p-1.5 border border-gray-300">Start</th>
+                  <th className="p-1.5 border border-gray-300">End</th>
+                  <th className="p-1.5 border border-gray-300 text-right">Amount</th>
+                  <th className="p-1.5 border border-gray-300">Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                {subscriptionRows.map((r, idx) => (
+                  <tr key={r.id} className={idx % 2 ? 'bg-gray-50' : ''}>
+                    <td className="p-1.5 border border-gray-200 font-medium">{r.customerName}</td>
+                    <td className="p-1.5 border border-gray-200">{r.customerPhone}</td>
+                    <td className="p-1.5 border border-gray-200">{r.productName}</td>
+                    <td className="p-1.5 border border-gray-200 text-right">{r.durationMonths}</td>
+                    <td className="p-1.5 border border-gray-200">{r.startDate}</td>
+                    <td className="p-1.5 border border-gray-200">{r.endDate}</td>
+                    <td className="p-1.5 border border-gray-200 text-right font-bold">{formatCurrency(r.amountPaid)}</td>
+                    <td className="p-1.5 border border-gray-200">{r.status}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        {isSectionEnabled('digital_transactions') && (
+          <div className="pdf-section">
+            <h2 className="text-sm font-bold text-purple-900 border-l-4 border-purple-800 pl-2 mb-2">
+              10. Digital Transactions ({digitalTransactionRows.length})
+            </h2>
+            <table className="w-full border border-gray-300 text-left">
+              <thead className="bg-purple-900 text-white">
+                <tr>
+                  <th className="p-1.5 border border-gray-300">Date</th>
+                  <th className="p-1.5 border border-gray-300">Type</th>
+                  <th className="p-1.5 border border-gray-300">Status</th>
+                  <th className="p-1.5 border border-gray-300">Description</th>
+                  <th className="p-1.5 border border-gray-300 text-right">Amount</th>
+                  <th className="p-1.5 border border-gray-300">Bank Account</th>
+                  <th className="p-1.5 border border-gray-300">Supplier</th>
+                </tr>
+              </thead>
+              <tbody>
+                {digitalTransactionRows.map((r, idx) => (
+                  <tr key={r.id} className={idx % 2 ? 'bg-gray-50' : ''}>
+                    <td className="p-1.5 border border-gray-200 whitespace-nowrap">{r.date}</td>
+                    <td className="p-1.5 border border-gray-200">{r.type}</td>
+                    <td className="p-1.5 border border-gray-200">{r.status}</td>
+                    <td className="p-1.5 border border-gray-200">{r.itemName}</td>
+                    <td className="p-1.5 border border-gray-200 text-right font-bold">{formatCurrency(r.amount)}</td>
+                    <td className="p-1.5 border border-gray-200">{r.bankAccount}</td>
+                    <td className="p-1.5 border border-gray-200">{r.supplier}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        {isSectionEnabled('configs') && (
+          <div className="pdf-section">
+            <h2 className="text-sm font-bold text-gray-800 border-l-4 border-gray-700 pl-2 mb-2">
+              11. Delivery & Packaging Configuration
+            </h2>
+            <table className="w-full border border-gray-300 text-left">
+              <thead className="bg-gray-700 text-white">
+                <tr>
+                  <th className="p-1.5 border border-gray-300">Category</th>
+                  <th className="p-1.5 border border-gray-300">Company / Option</th>
+                  <th className="p-1.5 border border-gray-300">City</th>
+                  <th className="p-1.5 border border-gray-300 text-right">Cost</th>
+                </tr>
+              </thead>
+              <tbody>
+                {deliveryConfig.flatMap((c) =>
+                  c.rates && c.rates.length > 0
+                    ? c.rates.map((r, idx) => (
+                        <tr key={`${c.id}-${idx}`}>
+                          <td className="p-1.5 border border-gray-200">Delivery Rate</td>
+                          <td className="p-1.5 border border-gray-200">{c.name}</td>
+                          <td className="p-1.5 border border-gray-200">{r.city}</td>
+                          <td className="p-1.5 border border-gray-200 text-right font-bold">{formatCurrency(r.cost)}</td>
+                        </tr>
+                      ))
+                    : [
+                        <tr key={c.id}>
+                          <td className="p-1.5 border border-gray-200">Delivery Company</td>
+                          <td className="p-1.5 border border-gray-200">{c.name}</td>
+                          <td className="p-1.5 border border-gray-200">-</td>
+                          <td className="p-1.5 border border-gray-200 text-right">{formatCurrency(0)}</td>
+                        </tr>
+                      ]
+                )}
+                {packagingConfig.map((p) => (
+                  <tr key={p.id}>
+                    <td className="p-1.5 border border-gray-200">Packaging</td>
+                    <td className="p-1.5 border border-gray-200">{p.name}</td>
+                    <td className="p-1.5 border border-gray-200">-</td>
+                    <td className="p-1.5 border border-gray-200 text-right font-bold">{formatCurrency(p.cost)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
     </div>
   );
