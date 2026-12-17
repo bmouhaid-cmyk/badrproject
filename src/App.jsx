@@ -11,6 +11,7 @@ import {
   DigitalSuppliersManager,
   DigitalReportView
 } from './DigitalModules';
+import AllDataView from './AllDataView';
 import {
   LayoutDashboard,
   ArrowRightLeft,
@@ -54,7 +55,8 @@ import {
   Hourglass,
   MonitorSmartphone,
   Filter,
-  History
+  History,
+  Database
 } from 'lucide-react';
 import { BarChart, Bar, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, PieChart, Pie, Cell } from 'recharts';
 
@@ -161,7 +163,8 @@ const translations = {
     bankAccounts: 'Bank Accounts',
     internalTransfer: 'Internal Transfer',
     manageAccounts: 'Manage Accounts',
-    adjustBalance: 'Adjustment / Movement'
+    adjustBalance: 'Adjustment / Movement',
+    all_data: 'All Data'
   },
   fr: {
     dashboard: 'Tableau de bord',
@@ -277,7 +280,8 @@ const translations = {
     bankAccounts: 'Comptes Bancaires',
     internalTransfer: 'Virement Interne',
     manageAccounts: 'Gérer les Comptes',
-    adjustBalance: 'Ajustement / Mouvement'
+    adjustBalance: 'Ajustement / Mouvement',
+    all_data: 'Toutes les Données'
   },
   ar: {
     dashboard: 'لوحة القيادة',
@@ -388,7 +392,8 @@ const translations = {
     bankAccounts: 'الحسابات البنكية',
     internalTransfer: 'تحويل داخلي',
     manageAccounts: 'إدارة الحسابات',
-    adjustBalance: 'تعديل / حركة'
+    adjustBalance: 'تعديل / حركة',
+    all_data: 'جميع البيانات'
   }
 };
 
@@ -1141,6 +1146,7 @@ function App() {
               <NavItem id="digital_suppliers" icon={Truck} label={t('suppliers')} />
             </>
           )}
+          <NavItem id="all_data" icon={Database} label={t('all_data')} />
           {currentUser.role === 'admin' && (
             <>
               <NavItem id="reports" icon={FileText} label={t('reports')} />
@@ -1408,6 +1414,21 @@ function App() {
               bankAccounts={bankAccounts.filter(b => b.type?.endsWith('_digital'))}
               supabase={supabase}
               t={t}
+            />
+          )}
+
+          {view === 'all_data' && (
+            <AllDataView
+              transactions={transactions}
+              inventory={inventory}
+              suppliers={suppliers}
+              bankAccounts={bankAccounts}
+              digitalInventory={digitalInventory}
+              digitalTransactions={digitalTransactions}
+              digitalSuppliers={digitalSuppliers}
+              subscriptions={subscriptions}
+              deliveryConfig={deliveryConfig}
+              packagingConfig={packagingConfig}
             />
           )}
 
